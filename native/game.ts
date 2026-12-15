@@ -15,21 +15,23 @@ export interface State {
   status: "active" | "won" | "lost" | "aborted"; terminalReason: string | null; elapsedMs: number; moves: number; invalid: number;
   chain: number; bestChain: number; addRowsUsed: number; rowsCleared: number; score: Score;
   limits: { moves: number | null; timeMs: number | null }; par: { moves: number | null; timeMs: number | null }; mult: number; mechanics: string[];
+  exchanges: number; arrivals: number[];
 }
 export interface LessonStep { text: string; require: { type: string; values?: number[] } }
 export interface Def {
   v: number; rulesV: number; id: string; seed: string; cols: number; cells: number[]; solution: [number, number][] | null;
   goals: { type: string; mastery?: boolean; note?: string; daily?: string }; limits: { moves?: number; timeMs?: number };
   par: { moves?: number; timeMs?: number }; mult: number; mechanics: string[]; tutorial: { steps: LessonStep[] } | null;
-  theme: string; mode: string; title: string; assists: { hints: boolean; undo: boolean; timingAssist?: boolean }; ranked: boolean;
+  theme: string; mode: string; title: string; assists: { hints: boolean; undo: boolean; timingAssist?: boolean; clockOff?: boolean }; ranked: boolean;
+  exchanges: number; arrivals: number[];
 }
 export interface Theme {
   id: string; name: string; paper: string; ink: string; rule: string; margin: string; token: string; tokenEdge: string;
   accent: string; select: string; legal: string; danger: string; sky: string;
 }
-export interface Check { ok: boolean; reason: string | null; via?: string; path?: number[]; a?: number; b?: number }
+export interface Check { ok: boolean; reason: string | null; via?: string; path?: number[]; turns?: [number, number][]; a?: number; b?: number }
 export interface Pair { a: number; b: number; via: string }
-export interface GameEvent { type: string; a?: number; b?: number; chain?: number; reason?: string; rows?: number[]; via?: string; count?: number }
+export interface GameEvent { type: string; a?: number; b?: number; chain?: number; reason?: string; rows?: number[]; via?: string; count?: number; left?: number; cells?: number[] }
 export interface Result {
   contentId: string; mode: string; seed: string; status: string; reason: string | null; score: Score; moves: number; invalid: number;
   elapsedMs: number; bestChain: number; addRowsUsed: number; pathTallies?: { row: number; col: number; seq: number }; sessionId: string; at: number;
@@ -55,6 +57,7 @@ export interface Session {
   dispatch(cmd: { type: string }): { error?: string };
   tapCell(i: number): { error?: string };
   addRows(): { error?: string };
+  exchange(): { error?: string };
   giveUp(): { error?: string };
   hint(): Pair | null;
   legalTargetPreview(i: number): Check | null;
@@ -65,7 +68,7 @@ export interface Session {
 }
 export interface Achievement { key: string; name: string; desc: string }
 export interface Difficulty { id: string; name: string; rows: number; min: number; max: number; mult: number; note: string }
-export interface Challenge { id: string; name: string; note: string; build(): Def }
+export interface Challenge { id: string; name: string; note: string; ranked?: boolean; build(): Def }
 export interface Progress {
   v: number; rev?: number; journey: Record<string, { done: boolean; best: number; stars: number }>;
   achievements: Record<string, { at: number }>; totals: { pairs: number; clears: number }; streakDays: string[];
@@ -78,11 +81,14 @@ export interface BoardRow { score: number; moves: number; elapsedMs: number; sta
 interface RulesApi {
   TARGET_SUM: number; DEFAULT_COLS: number;
   remainingCount(s: State): number; listLegalPairs(s: State): Pair[]; checkPair(s: State, a: number, b: number): Check;
+  canAddRows(s: State): boolean;
+  canExchange(s: State): boolean;
   createStream(seed: string | number): { next(): number; int(lo: number, hi: number): number };
   hashSeed(s: string): number;
 }
 interface ContentApi {
   THEMES: Theme[]; LESSONS: Def[]; JOURNEY: Def[]; PRACTICE_DIFFICULTIES: Difficulty[]; CHALLENGES: Challenge[]; ACHIEVEMENTS: Achievement[];
+  hasClock(d: Def): boolean; withoutClock(d: Def): Def;
   getTheme(id: string): Theme; dailyForDate(d: Date): Def; practiceDef(id: string, seed?: string): Def;
   makeDef(p: Record<string, unknown>): Def; generateBoard(seed: string, p: Record<string, unknown>): { cells: number[]; cols: number; solution: [number, number][] };
 }

@@ -7,6 +7,7 @@
 //    (equal values, or values summing to TARGET_SUM) AND the path between
 //    them is unobstructed. Paths are: same row, same column, or reading-order
 //    sequence (every cell strictly between a and b in row-major order is empty).
+//    Corner pages replace the fold with a route of at most two right-angle turns.
 //  - Clearing a pair empties both cells. Fully empty rows collapse away.
 //  - "Add rows" appends all remaining digits, in reading order, as new rows.
 //  - Win: every cell is empty. Loss: a configured move/time limit is exceeded.
@@ -16,6 +17,7 @@
 export const RULES_VERSION = 1;
 export const TARGET_SUM = 10;
 export const DEFAULT_COLS = 9;
+export const WALL = -1;           // blocked cell: stops every path, never matches, never clears
 
 export const SCORE = {
   PAIR: 10,
@@ -100,6 +102,8 @@ export function createGame(def) {
     par: { moves: def.par?.moves ?? null, timeMs: def.par?.timeMs ?? null },
     mult: typeof def.mult === 'number' ? def.mult : 1,
     mechanics: Array.isArray(def.mechanics) ? def.mechanics.slice() : [],
+    exchanges: def.exchanges ?? 0,                       // exchange uses left
+    arrivals: Array.isArray(def.arrivals) ? def.arrivals.slice() : [], // digits still to slide in
   };
 }
 
@@ -111,15 +115,73 @@ export function rowOf(state, i) { return Math.floor(i / state.cols); }
 export function colOf(state, i) { return i % state.cols; }
 export function remainingCount(state) {
   let n = 0;
-  for (const c of state.cells) if (c !== 0) n++;
+  for (const c of state.cells) if (c > 0) n++;
   return n;
 }
 
 export function valuesMatch(x, y) {
-  return x !== 0 && y !== 0 && (x === y || x + y === TARGET_SUM);
+  return x > 0 && y > 0 && (x === y || x + y === TARGET_SUM);
 }
 
-// Returns { ok, via: 'row'|'col'|'seq'|null, path: [indices between a and b] }
+// Corner pages use orthogonal routes instead of the reading-order fold. Each
+// two-corner route has either a shared intermediate row or a shared column.
+function cornerRoute(state, lo, hi) {
+  const cols = state.cols;
+  const rows = state.cells.length / cols;
+  const a = [rowOf(state, lo), colOf(state, lo)];
+  const b = [rowOf(state, hi), colOf(state, hi)];
+  const open = ([r, c]) => r < 0 || r >= rows || c < 0 || c >= cols ||
+    r * cols + c === lo || r * cols + c === hi || state.cells[r * cols + c] === 0;
+  const segmentClear = ([r, c], [endR, endC]) => {
+    const dr = Math.sign(endR - r), dc = Math.sign(endC - c);
+    while (r !== endR || c !== endC) {
+      r += dr;
+      c += dc;
+      if (!open([r, c])) return false;
+      if ((r === a[0] && c === a[1]) || (r === b[0] && c === b[1])) {
+        return r === endR && c === endC;
+      }
+    }
+    return true;
+  };
+  const fit = (bends) => {
+    const points = [a, ...bends, b];
+    return points.slice(1).every((p, i) => segmentClear(points[i], p));
+  };
+  if (a[0] !== b[0] && a[1] !== b[1]) {
+    for (const turn of [[a[0], b[1]], [b[0], a[1]]]) {
+      if (fit([turn])) return [turn];
+    }
+  }
+  for (let r = 0; r < rows; r++) {
+    if (a[1] === b[1]) break;
+    if (r === a[0] || r === b[0]) continue;
+    const turns = [[r, a[1]], [r, b[1]]];
+    if (fit(turns)) return turns;
+  }
+  for (let c = 0; c < cols; c++) {
+    if (a[0] === b[0]) break;
+    if (c === a[1] || c === b[1]) continue;
+    const turns = [[a[0], c], [b[0], c]];
+    if (fit(turns)) return turns;
+  }
+  if (a[1] !== b[1]) {
+    for (const r of [-1, rows]) {
+      const turns = [[r, a[1]], [r, b[1]]];
+      if (fit(turns)) return turns;
+    }
+  }
+  if (a[0] !== b[0]) {
+    for (const c of [-1, cols]) {
+      const turns = [[a[0], c], [b[0], c]];
+      if (fit(turns)) return turns;
+    }
+  }
+  return null;
+}
+
+// `path` holds the intermediate cells of a straight or fold route. A corner
+// route instead supplies ordered [row, column] points, including any margin.
 export function pathBetween(state, a, b) {
   if (a === b) return { ok: false, via: null, path: [] };
   const [lo, hi] = a < b ? [a, b] : [b, a];
@@ -144,6 +206,11 @@ export function pathBetween(state, a, b) {
     }
     if (clear) return { ok: true, via: 'col', path };
   }
+  if (state.mechanics.includes('corner-paths')) {
+    const turns = cornerRoute(state, lo, hi);
+    if (!turns) return { ok: false, via: null, path: [] };
+    return { ok: true, via: 'corner', path: [], turns: a === lo ? turns : turns.reverse() };
+  }
   // Reading-order sequence (wraps across rows; empty cells never block)
   {
     const path = [];
@@ -165,18 +232,19 @@ export function checkPair(state, a, b) {
     return { ok: false, reason: 'out-of-bounds' };
   }
   if (a === b) return { ok: false, reason: 'same-cell' };
+  if (state.cells[a] === WALL || state.cells[b] === WALL) return { ok: false, reason: 'wall' };
   if (state.cells[a] === 0 || state.cells[b] === 0) return { ok: false, reason: 'empty-cell' };
   if (!valuesMatch(state.cells[a], state.cells[b])) return { ok: false, reason: 'no-match' };
   const p = pathBetween(state, a, b);
   if (!p.ok) return { ok: false, reason: 'blocked' };
-  return { ok: true, reason: null, via: p.via, path: p.path, a, b };
+  return { ok: true, reason: null, via: p.via, path: p.path, a, b, ...(p.turns && { turns: p.turns }) };
 }
 
 export function listLegalPairs(state) {
   const out = [];
   if (state.status !== 'active') return out;
   const filled = [];
-  for (let i = 0; i < state.cells.length; i++) if (state.cells[i] !== 0) filled.push(i);
+  for (let i = 0; i < state.cells.length; i++) if (state.cells[i] > 0) filled.push(i);
   for (let x = 0; x < filled.length; x++) {
     for (let y = x + 1; y < filled.length; y++) {
       if (!valuesMatch(state.cells[filled[x]], state.cells[filled[y]])) continue;
@@ -193,8 +261,12 @@ export function getHint(state) {
   return pairs.length ? pairs[0] : null;
 }
 
+export function canExchange(state) {
+  return state.status === 'active' && state.exchanges > 0 && remainingCount(state) >= 2;
+}
+
 export function canAddRows(state) {
-  return state.status === 'active' && remainingCount(state) > 0;
+  return state.status === 'active' && !state.mechanics.includes('no-add-rows') && remainingCount(state) > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -209,6 +281,7 @@ function cloneState(state) {
     limits: { ...state.limits },
     par: { ...state.par },
     mechanics: state.mechanics.slice(),
+    arrivals: (state.arrivals || []).slice(),
   };
 }
 
@@ -224,7 +297,7 @@ function collapseRows(state, events) {
   const removed = [];
   for (let r = 0; r < state.cells.length / cols; r++) {
     let empty = true;
-    for (let c = 0; c < cols; c++) if (state.cells[r * cols + c] !== 0) { empty = false; break; }
+    for (let c = 0; c < cols; c++) if (state.cells[r * cols + c] > 0) { empty = false; break; }
     if (empty) removed.push(r); else {
       for (let c = 0; c < cols; c++) kept.push(state.cells[r * cols + c]);
     }
@@ -235,6 +308,41 @@ function collapseRows(state, events) {
     state.score.rows += removed.length * SCORE.ROW_CLEAR;
     events.push({ type: 'collapse', rows: removed });
   }
+}
+
+// Pending arrivals slide in after each clear: two digits fill the last row's
+// gaps, or open a new row.
+function arrive(state, events) {
+  if (!state.arrivals.length) return;
+  const cols = state.cols;
+  const digits = state.arrivals.splice(0, 2);
+  const placed = [];
+  for (const d of digits) {
+    const last = state.cells.length / cols - 1;
+    let at = -1;
+    for (let c = 0; c < cols && last >= 0; c++) if (state.cells[last * cols + c] === 0) { at = last * cols + c; break; }
+    if (at < 0) { at = state.cells.length; for (let c = 0; c < cols; c++) state.cells.push(0); }
+    state.cells[at] = d;
+    placed.push(at);
+  }
+  events.push({ type: 'arrive', cells: placed, left: state.arrivals.length });
+}
+
+function exchangeDigits(state) {
+  const spots = [];
+  for (let i = 0; i < state.cells.length; i++) if (state.cells[i] > 0) spots.push(i);
+  const vals = spots.map((i) => state.cells[i]);
+  const rng = createStream(`${state.seed}:x:${state.tick}`);
+  let best = null;
+  for (let t = 0; t < 24; t++) {
+    const mixed = rng.shuffle(vals.slice());
+    const probe = { ...state, cells: state.cells.slice() };
+    spots.forEach((i, k) => { probe.cells[i] = mixed[k]; });
+    if (mixed.every((v, k) => v === vals[k])) continue;
+    if (listLegalPairs(probe).length) { best = probe.cells; break; }
+    best = best || probe.cells;
+  }
+  if (best) state.cells = best;
 }
 
 function finish(state, events, status, reason) {
@@ -305,6 +413,7 @@ export function applyCommand(state, cmd) {
         via: check.via, path: check.path, chain: s.chain,
       });
       collapseRows(s, events);
+      arrive(s, events);
       if (remainingCount(s) === 0) {
         finish(s, events, 'won', 'board-clear');
       } else if (s.limits.moves != null && s.moves >= s.limits.moves) {
@@ -316,13 +425,22 @@ export function applyCommand(state, cmd) {
     }
     case 'addRows': {
       if (!canAddRows(s)) return { state, error: 'nothing-to-add' };
-      const rest = s.cells.filter((c) => c !== 0);
+      const rest = s.cells.filter((c) => c > 0);
       const pad = (s.cols - (rest.length % s.cols)) % s.cols;
       for (const v of rest) s.cells.push(v);
       for (let i = 0; i < pad; i++) s.cells.push(0);
       s.addRowsUsed += 1;
       s.chain = 0;
       events.push({ type: 'addRows', count: rest.length });
+      recomputeTotal(s);
+      return { state: s, events };
+    }
+    case 'exchange': {
+      if (!canExchange(s)) return { state, error: 'nothing-to-exchange' };
+      exchangeDigits(s);
+      s.exchanges -= 1;
+      s.chain = 0;
+      events.push({ type: 'exchange', left: s.exchanges });
       recomputeTotal(s);
       return { state: s, events };
     }
@@ -362,6 +480,8 @@ export function deserialize(json) {
     Object.assign(s, mig(s));
     v = s.v;
   }
+  s.exchanges ??= 0;
+  s.arrivals ??= [];
   return s;
 }
 

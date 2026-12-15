@@ -5,9 +5,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   JOURNEY, LESSONS, CHALLENGES, THEMES, ACHIEVEMENTS, validateAll,
-  dailyForDate, CONTENT_VERSION,
+  dailyForDate, CONTENT_VERSION, hasClock, withoutClock, validateContent,
 } from '../js/content.js';
 import { createGame, applyCommand, listLegalPairs } from '../js/rules.js';
+
+test('stage mode: any timed journey page replays with its clock off', () => {
+  const timed = JOURNEY.filter(hasClock);
+  assert.ok(timed.length >= 8, 'journey has timed pages');
+  for (const def of timed) {
+    const off = withoutClock(def);
+    assert.equal(off.id, def.id, 'same page identity for journey progress');
+    assert.deepEqual(off.cells, def.cells);
+    assert.equal(off.limits.timeMs, undefined);
+    assert.equal(off.limits.moves, def.limits.moves, 'move limit is kept');
+    assert.equal(off.assists.clockOff, true);
+    assert.equal(off.ranked, false);
+    assert.ok(validateContent(off).ok);
+    // far past the original clock, the page is still live and still winnable
+    let s = createGame(off);
+    const late = def.limits.timeMs * 10;
+    const r = applyCommand(s, { id: 1, at: late, type: 'note' });
+    assert.equal(r.state.status, 'active');
+    assert.ok(!createGame(off).limits.timeMs);
+    // the original still expires
+    assert.equal(applyCommand(createGame(def), { id: 1, at: def.limits.timeMs + 1, type: 'note' }).state.status, 'lost');
+  }
+  const untimed = JOURNEY.find((d) => !hasClock(d));
+  assert.equal(withoutClock(untimed), untimed);
+});
 
 test('all shipped content passes offline validators', () => {
   const reports = validateAll();
@@ -54,11 +79,11 @@ test('lessons are completable by following their own steps', () => {
   }
 });
 
-test('challenges build valid ranked definitions', () => {
+test('challenges build valid definitions with the advertised ranking policy', () => {
   for (const c of CHALLENGES) {
     const def = c.build();
     assert.equal(def.mode, 'challenge');
-    assert.ok(def.ranked);
+    assert.equal(def.ranked, c.ranked ?? true);
     assert.ok(def.limits.moves || def.limits.timeMs || def.mechanics.length > 0);
   }
 });

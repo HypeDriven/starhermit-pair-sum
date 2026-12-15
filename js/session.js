@@ -5,7 +5,7 @@
 
 import {
   createGame, applyCommand, serialize, deserialize, hashState, replay,
-  checkPair, getHint, canAddRows, remainingCount, listLegalPairs,
+  checkPair, getHint, canAddRows, canExchange, remainingCount, listLegalPairs,
 } from './rules.js';
 
 export const MACHINE_STATES = [
@@ -125,7 +125,7 @@ export class Session {
   tapCell(index) {
     if (this.machine !== 'active' && this.machine !== 'tutorial') return { error: 'not-active' };
     if (!this.state || this.state.status !== 'active') return { error: 'round-over' };
-    if (this.state.cells[index] === 0) {
+    if (this.state.cells[index] <= 0) {
       this.selection = null;
       this.emit({ type: 'select', index: null });
       return { ok: true };
@@ -179,6 +179,13 @@ export class Session {
     const r = this.dispatch({ type: 'addRows' });
     if (!r.error) this.advanceLesson({ type: 'addRows' });
     return r;
+  }
+
+  exchange() {
+    if (this.machine !== 'active') return { error: 'not-active' };
+    if (!canExchange(this.state)) return { error: 'nothing-to-exchange' };
+    this.pushUndo();
+    return this.dispatch({ type: 'exchange' });
   }
 
   giveUp() {
@@ -311,6 +318,7 @@ export class Session {
         seed: this.def.seed, cols: this.def.cols, cells: this.def.cells,
         limits: this.def.limits, par: this.def.par, mult: this.def.mult,
         mode: this.def.mode, contentId: this.def.id, mechanics: this.def.mechanics,
+        exchanges: this.def.exchanges ?? 0, arrivals: this.def.arrivals ?? [],
       },
       initHash: this.checkpoints[0]?.hash,
       timestampOffset: this.platform.serverOffsetMs?.() ?? 0,

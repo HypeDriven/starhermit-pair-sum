@@ -21,8 +21,8 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // step (the browser build read performance.now()), and the countdown and the
 // pause before the results run on it too, so a hidden window and slow frames
 // never move them and play scripts replay exactly.
-import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setTargetFps } from "starhermit:engine";
-import { onAction, onPointerButton, onPointerMove, onTouch, vibrate, primaryPointer } from "starhermit:input";
+import { clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { onAction, onPointerButton, onPointerMove, onTouch, vibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
 import { Content, Progress, Rules, SessionClass, type Def, type GameEvent, type Result, type SessionEvent } from "./game.ts";
@@ -38,6 +38,19 @@ export type ScreenName = "title" | "modes" | "journey" | "setup" | "results" | "
 export interface Setup {
   kind: "fixed" | "practice" | "learn" | "challenge";
   def?: Def; title: string; note?: string; lesson?: number;
+  /** Stage mode: replay this timed journey page with its clock off. */
+  clockOff?: boolean;
+}
+/** The round a setup would start: a journey page with the clock off when the player chose stage mode. */
+export function setupDef(p: Setup | null): Def | null {
+  const def = p?.def ?? null;
+  return def && p?.clockOff && def.mode === "journey" ? Content.withoutClock(def) : def;
+}
+export function toggleClockOff(): void {
+  if (!app.setup) return;
+  app.setup = { ...app.setup, clockOff: !app.setup.clockOff };
+  openScreen("setup");
+  app.focusNext = "btn-clock-toggle";
 }
 export interface Results {
   result: Result; def: Def; isBest: boolean; achievements: string[]; nextLabel: string;
@@ -108,7 +121,7 @@ function caption(text: string): void {
   const m = /^Pair cleared, chain (\d+)$/.exec(text);
   app.caption = { text: m ? T("Pair cleared, chain {n}", { n: m[1]! }) : T(text), until: now() + 1.8 };
 }
-export const CAPTION_KEYS = [N("Pair cleared"), N("Row cleared"), N("Rows added"), N("That pair is not legal"), N("Board clear!"), N("Round over")];
+export const CAPTION_KEYS = [N("Pair cleared"), N("Row cleared"), N("Rows added"), N("Digits exchanged"), N("New digits arrived"), N("That pair is not legal"), N("Board clear!"), N("Round over")];
 export function inRound(): boolean {
   const s = session.state;
   return !!s && s.status === "active" && (session.machine === "active" || session.machine === "tutorial");
@@ -196,7 +209,7 @@ export function openMode(mode: string): void {
         id: seed, seed, title: `Score chase — week ${week}`, mode: "score", theme: "slate", cells: gen.cells, solution: gen.solution, mult: 1.5,
         mechanics: ["equal-pairs", "sum-pairs", "seq-paths", "add-rows"],
         par: { moves: Math.floor(filled / 2), timeMs: Math.floor(filled / 2) * 4000 },
-        assists: { hints: false, undo: false }, ranked: true, goals: { type: "clear", note: N("One shared weekly seed. No assists.") },
+        exchanges: 0, assists: { hints: false, undo: false }, ranked: true, goals: { type: "clear", note: N("One shared weekly seed. No assists.") },
       });
       app.setup = { kind: "fixed", def, title: def.title, note: N("Shared weekly seed and ruleset. Results stay on this device; signed in, the global board is shown read-only.") };
       openScreen("setup");
@@ -222,7 +235,7 @@ export function startPending(): void {
   const p = app.setup;
   if (!p) return;
   let def: Def | null = null;
-  if (p.kind === "fixed") def = p.def ?? null;
+  if (p.kind === "fixed") def = setupDef(p);
   else if (p.kind === "practice") { def = Content.practiceDef(app.practiceDiff, practiceSeed()); applyTimingAssist(def); }
   else if (p.kind === "learn") def = Content.LESSONS[p.lesson ?? 0] ?? null;
   if (!def) return;
@@ -359,12 +372,14 @@ function hintText(a: number, b: number, via: string): string {
   const s = session.state!;
   const key = via === "row" ? N("Hint: connect the {a} and {b}, along the same row.")
     : via === "col" ? N("Hint: connect the {a} and {b}, along the same column.")
-      : N("Hint: connect the {a} and {b}, along the fold between rows.");
+      : via === "corner" ? N("Hint: follow the corners from {a} to {b}.")
+        : N("Hint: connect the {a} and {b}, along the fold between rows.");
   return T(key, { a: s.cells[a]!, b: s.cells[b]! });
 }
 export function invalidReasonText(reason: string): string {
   return T(({
     "no-match": N("Those digits do not match — pairs must be equal or sum to ten."),
+    "wall": N("A stone blocks that cell."),
     "blocked": N("The path is blocked by other digits."),
     "same-cell": N("Pick two different cells."),
     "empty-cell": N("That cell is already cleared."),
@@ -375,6 +390,8 @@ function audioFor(e: GameEvent): void {
   if (e.type === "clear") { caption(`Pair cleared${(e.chain ?? 1) > 1 ? `, chain ${e.chain}` : ""}`); audio.play((e.chain ?? 1) > 1 ? "clearChain" : "clear"); }
   else if (e.type === "collapse") { caption("Row cleared"); audio.play("collapse"); }
   else if (e.type === "addRows") { caption("Rows added"); audio.play("addRows"); }
+  else if (e.type === "exchange") { caption("Digits exchanged"); audio.play("addRows"); }
+  else if (e.type === "arrive") { caption("New digits arrived"); }
   else if (e.type === "invalid") { caption("That pair is not legal"); audio.play("invalid"); }
   else if (e.type === "win") { caption("Board clear!"); audio.play("win"); }
   else if (e.type === "lose") { caption("Round over"); audio.play("lose"); }
@@ -409,8 +426,10 @@ function onSessionEvent(e: SessionEvent): void {
         announce(e.canAddRows ? T("No legal pairs. Use Add Rows.") : T("No moves left."), true);
       } else if (e.a != null && e.b != null) {
         audio.play("hint");
-        announce(hintText(e.a, e.b, e.via ?? "seq"));
-        render.setHint(e.a, e.b);
+        const text = hintText(e.a, e.b, e.via ?? "seq");
+        toast(text);
+        announce(text);
+        render.setHint(Rules.checkPair(session.state!, e.a, e.b));
         app.hint = { a: e.a, b: e.b, until: now() + 2.4 };
       }
       break;
@@ -461,6 +480,7 @@ export function tapCell(i: number): void {
 export function doHint(): void { if (playing()) session.hint(); }
 export function doUndo(): void { if (playing()) session.undo(); }
 export function doAddRows(): void { if (playing()) session.addRows(); }
+export function doExchange(): void { if (playing()) session.exchange(); }
 export function doPause(): void { if (playing()) pauseRound("user"); }
 export function resetCamera(): void { render.resetCamera(); toast(T("Camera reset.")); }
 export function signIn(): void { void requestSignIn().catch(() => undefined); }
@@ -482,9 +502,9 @@ function moveCursor(dr: number, dc: number): void {
   const s = session.state!;
   const cols = s.cols, cells = s.cells;
   const filled: number[] = [];
-  for (let i = 0; i < cells.length; i++) if (cells[i] !== 0) filled.push(i);
+  for (let i = 0; i < cells.length; i++) if (cells[i]! > 0) filled.push(i);
   if (!filled.length) return;
-  if (app.cursor == null || cells[app.cursor] === 0) app.cursor = filled[0]!;
+  if (app.cursor == null || cells[app.cursor]! <= 0) app.cursor = filled[0]!;
   else {
     const r0 = Math.floor(app.cursor / cols), c0 = app.cursor % cols;
     let best: number | null = null, bestScore = Infinity;
@@ -524,13 +544,14 @@ onAction((e) => {
   if (a === "hint") doHint();
   else if (a === "undo") doUndo();
   else if (a === "addrows") doAddRows();
+  else if (a === "exchange") doExchange();
   else if (a === "camera") resetCamera();
   else if (a === "left" || a === "right" || a === "up" || a === "down") {
     ui.setFocus(null);
     moveCursor(a === "up" ? -1 : a === "down" ? 1 : 0, a === "left" ? -1 : a === "right" ? 1 : 0);
   } else if (a === "choose") {
     if (ui.focused() !== null) return; // Enter / Space on a focused button is the button's
-    if (app.cursor == null || session.state!.cells[app.cursor] === 0) { moveCursor(0, 0); return; }
+    if (app.cursor == null || session.state!.cells[app.cursor]! <= 0) { moveCursor(0, 0); return; }
     tapCell(app.cursor);
     app.cursorShown = true;
     previewForCursor();
@@ -660,26 +681,18 @@ onSuspend(() => {
 onResume(() => { hidden = false; if (session.machine !== "paused") audio.setSuspended(false); });
 
 let frameDt = 0;
-/** The game's frame cap (host API 1.49 setTargetFps, set only on a change): 30 on the title (its page covers the window and the board does not draw there)
- * and on phone levels (levelIndex <= 3) under a finger; none otherwise. The round clock stays 60 fixed
- * steps a second. */
-let frameCap = -1;
-function capFrames(): void {
-  const cap = app.screen === "title" || (frame().levelIndex <= 3 && primaryPointer() === "coarse") ? 30 : 0;
-  if (cap === frameCap) return;
-  frameCap = cap;
-  setTargetFps(cap || null);
-}
 onUpdate((dt) => {
   frameDt = dt;
   applyLook();
-  capFrames();
   applyTokens(platform.options.theme, ui.preferences().highContrast);
   audio.update(dt);
   const t = now();
   if (app.alert && app.alert.until < t) app.alert = null;
   if (app.caption && app.caption.until < t) app.caption = null;
-  if (app.hint && app.hint.until < t) app.hint = null;
+  if (app.hint && app.hint.until < t) {
+    app.hint = null;
+    render.setHint(null);
+  }
 });
 const pending: (() => void)[] = [];
 /** A widget's press, run once the frame's UI is built (state changes mid-build would break later widgets). */

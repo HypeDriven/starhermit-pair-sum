@@ -46,9 +46,10 @@ import { N, S, T, defTitle, fmtMs } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  app, back, continueRound, copyInvite, currentLook, doAddRows, doHint, doPause, doUndo, fresh, free, goTitle, hudRects, inRound,
+  app, back, continueRound, copyInvite, currentLook, doAddRows, doExchange, doHint, doPause, doUndo, fresh, free, goTitle, hudRects, inRound,
   later, leaderboardLine, leaveRound, nextAfterResults, openMode, openPlay, openScreen, pauseForScreen, pauseSummary, pickChallenge,
-  pickDifficulty, pickLesson, pickStage, playing, restartRound, resumeRound, session, signIn, skipLesson, stage, startPending, toast,
+  pickDifficulty, pickLesson, pickStage, playing, restartRound, resumeRound, session, setupDef, signIn, skipLesson, stage, startPending,
+  toast, toggleClockOff,
 } from "./main.ts";
 import { mix, token } from "./style.ts";
 
@@ -211,13 +212,15 @@ function playScreen(L: Layout): void {
     let items: { id: string; icon: string; text: string; act: () => void; disabled: boolean; primary?: boolean }[] = [
       { id: "btn-hint", icon: "💡", text: T("Hint"), act: doHint, disabled: !live || !def.assists?.hints },
       { id: "btn-undo", icon: "↩️", text: T("Undo"), act: doUndo, disabled: !live || !session.undoAllowed() },
-      { id: "btn-addrows", icon: "➕", text: T("Add rows"), act: doAddRows, disabled: !live, primary: true },
+      { id: "btn-addrows", icon: "➕", text: T("Add rows"), act: doAddRows, disabled: !live || !Rules.canAddRows(s), primary: true },
+      { id: "btn-exchange", icon: "🔀", text: T("Exchange"), act: doExchange, disabled: !live || !Rules.canExchange(s) },
       { id: "btn-pause", icon: "⏸️", text: T("Pause"), act: doPause, disabled: !live },
     ];
+    if (!def.exchanges) items = items.filter((b) => b.id !== "btn-exchange");
     if (platform.options.leftHanded) items = items.reverse();
     const vertical = L.short;
     const full = L.phone;
-    const bw = full ? (L.lw - 24 - 24 - 3 * 10) / 4 : 64;
+    const bw = full ? (L.lw - 24 - 24 - (items.length - 1) * 10) / items.length : 64;
     const build = (): void => {
       for (const b of items) {
         button({
@@ -278,6 +281,8 @@ function rail(id: string, anchor: "top-start" | "top-end", topY: number, h: numb
 function objectiveText(): string {
   const s = session.state!;
   const parts = [T("{n} digits left", { n: Rules.remainingCount(s) })];
+  if (s.arrivals.length) parts.push(T("{n} still to arrive", { n: s.arrivals.length }));
+  if (s.exchanges > 0) parts.push(T("{n} exchanges", { n: s.exchanges }));
   if (s.limits.moves != null) parts.push(T("{n} moves", { n: Math.max(0, s.limits.moves - s.moves) }));
   if (s.limits.timeMs != null) parts.push(fmtMs(Math.max(0, s.limits.timeMs - displayElapsed())));
   return parts.join(" · ");
@@ -302,6 +307,8 @@ function leftRail(w: number): void {
   statRow("stat-score", T("Score"), s ? String(s.score.total) : "0", w);
   statRow("stat-chain", T("Chain"), s && s.chain > 1 ? `${s.chain}×` : "—", w);
   statRow("stat-remaining", T("Digits left"), s ? String(Rules.remainingCount(s)) : "0", w);
+  if (s && s.arrivals.length) statRow("stat-arrivals", T("Still to arrive"), String(s.arrivals.length), w);
+  if (s && s.exchanges > 0) statRow("stat-exchanges", T("Exchanges left"), String(s.exchanges), w);
   if (s && s.limits.moves != null) statRow("stat-moves", T("Moves left"), String(Math.max(0, s.limits.moves - s.moves)), w);
   if (s && s.limits.timeMs != null) statRow("stat-time", T("Time left"), fmtMs(Math.max(0, s.limits.timeMs - displayElapsed())), w);
   const done = Object.values(platform.save().progress.journey).filter((j) => j.done).length;
@@ -323,14 +330,14 @@ function boardTargets(L: Layout): void {
   const cols = s.cols;
   for (let i = 0; i < s.cells.length; i++) {
     const v = s.cells[i]!;
-    if (v === 0) continue;
+    if (v <= 0) continue;
     const r = render.cellRect(i);
     if (!r || r.width <= 0) continue;
     const name = T("Row {r}, column {c}, digit {v}", { r: Math.floor(i / cols) + 1, c: (i % cols) + 1, v }) + (i === session.selection ? T(", selected") : "");
     ui.target(name, r, { role: "button" });
   }
   const cur = app.cursor;
-  if (cur != null && app.cursorShown && s.cells[cur] !== 0) {
+  if (cur != null && app.cursorShown && s.cells[cur]! > 0) {
     const r = render.cellRect(cur);
     if (r) {
       const sc = L.sc, sa = frame().safeArea;
@@ -534,7 +541,7 @@ const MODES = [
   { id: "journey", icon: "🗺️", name: N("Journey"), desc: N("Forty authored pages across five notebooks, with mastery stages."), meta: N("Long form · progress saved") },
   { id: "daily", icon: "📅", name: N("Daily"), desc: N("One shared seed for everyone, per UTC day. No hints, no undo."), meta: N("3 min · ranked") },
   { id: "practice", icon: "🧘", name: N("Practice"), desc: N("Pick a difficulty. Hints, undo and restart freely; never ranked."), meta: N("Unranked") },
-  { id: "challenge", icon: "⏱️", name: N("Challenge"), desc: N("Move limits, speed targets, altered layouts, restricted tools."), meta: N("Ranked") },
+  { id: "challenge", icon: "⏱️", name: N("Challenge"), desc: N("Move limits, speed targets, altered layouts, restricted tools."), meta: "" },
   { id: "score", icon: "🏆", name: N("Score chase"), desc: N("Chase the global and friends boards on validated seeds."), meta: N("Ranked") },
 ];
 /** CSS repeat(auto-fit, minmax(min, 1fr)). */
@@ -610,9 +617,15 @@ function kv(id: string, key: string, value: string, w: number): void {
 function setupScreen(w: number, L: Layout): void {
   const p = app.setup;
   if (!p) return;
-  const def = p.kind === "fixed" || p.kind === "practice" ? p.def ?? null : null;
+  const def = p.kind === "fixed" || p.kind === "practice" ? setupDef(p) : null;
   h1(def && p.title === def.title ? defTitle(def) : T(p.title), L, "setup-h");
   ui.column("setup-body", () => {
+    // Stage mode: a timed journey page can be replayed with its clock off.
+    if (p.kind === "fixed" && p.def?.mode === "journey" && Content.hasClock(p.def)) {
+      flow("clock-row", [{
+        id: "btn-clock-toggle", text: `${T("Time")}: ${T(p.clockOff ? "off" : "on")}`, style: "diff-btn", selected: !!p.clockOff, act: toggleClockOff,
+      }], w, 8, "start");
+    }
     if (p.kind === "practice") {
       flow("diff-row", Content.PRACTICE_DIFFICULTIES.map((d) => ({
         id: `diff-${d.id}`, text: T(d.name), style: "diff-btn", selected: d.id === app.practiceDiff, act: () => pickDifficulty(d.id),
@@ -630,15 +643,22 @@ function setupScreen(w: number, L: Layout): void {
     if (p.kind === "challenge") {
       cardGrid("challenge-list", Content.CHALLENGES.length, w, 200, 12, (i, cw) => {
         const c = Content.CHALLENGES[i]!;
-        cardButton(`challenge-${c.id}`, T(c.name), T(c.name), T(c.note), T("ranked"), cw, () => pickChallenge(i));
+        cardButton(`challenge-${c.id}`, T(c.name), T(c.name), T(c.note), c.ranked === false ? T("Unranked") : T("ranked"), cw, () => pickChallenge(i));
       });
     }
   }, { spacing: 12, width: w });
 }
 function setupDetails(def: Def, w: number): void {
-  const pairs = Math.floor(def.cells.filter((c) => c !== 0).length / 2);
+  const pairs = Math.floor((def.cells.filter((c) => c > 0).length + def.arrivals.length) / 2);
   kv("kv-board", T("Board"), T("{rows} rows × {cols} · {pairs} pairs", { rows: def.cells.length / def.cols, cols: def.cols, pairs }), w);
-  kv("kv-rules", T("Rules"), T("Connect equal numbers or pairs summing to ten along a clear row, column, or fold."), w);
+  const rules = def.mechanics.includes("arrivals")
+    ? T("Connect equal numbers or pairs summing to ten. New digits slide in after every pair.")
+    : def.mechanics.includes("blocked-cells")
+    ? T("Connect equal numbers or pairs summing to ten. Stones block every path.")
+    : def.mechanics.includes("corner-paths")
+    ? T("Connect equal numbers or pairs summing to ten with up to two corners.")
+    : T("Connect equal numbers or pairs summing to ten along a clear row, column, or fold.");
+  kv("kv-rules", T("Rules"), rules, w);
   kv("kv-expected", T("Expected"), def.limits?.timeMs ? T("{time} limit", { time: fmtMs(def.limits.timeMs) })
     : T("{a}–{b} min", { a: Math.max(2, Math.round((pairs * 4) / 60)), b: Math.max(3, Math.round((pairs * 9) / 60)) }), w);
   kv("kv-players", T("Players"), T("1 (asynchronous score comparison)"), w);
@@ -713,24 +733,32 @@ function demo(id: string, cells: [string, string][]): void {
 function helpScreen(w: number, L: Layout): void {
   h1(T("How to play"), L, "help-h");
   const inner = w - 36;
+  const cornerPaths = session.machine === "paused" && app.def?.mechanics.includes("corner-paths");
+  const pathRules = cornerPaths ? N("Turn at most twice. The empty margin counts.")
+    : N("A pair connects along its row, its column, or the reading-order fold between rows. Every cell on the path must be empty; filled cells block.");
   const cards: [string, string, [string, string][]][] = [
     [N("Connect matching pairs"), N("Select two digits that are equal — or that add to ten. Both cells clear."), [["4", "demo-match"], ["4", "demo-match"], ["3", "demo-match"], ["7", "demo-match"]]],
-    [N("Paths must be clear"), N("A pair connects along its row, its column, or the reading-order fold between rows. Every cell on the path must be empty; filled cells block."), [["5", "demo-match"], ["·", "demo-cell"], ["5", "demo-match"], ["8", "demo-block"]]],
+    [N("Paths must be clear"), pathRules, [["5", "demo-match"], ["·", "demo-cell"], ["5", "demo-match"], ["8", "demo-block"]]],
     [N("Cleared cells never block"), N("Empty cells are open lanes. Clearing pairs in the middle opens longer connections across the page."), [["2", "demo-match"], ["·", "demo-cell"], ["·", "demo-cell"], ["8", "demo-match"]]],
     [N("Add rows when stuck"), N("If nothing connects, Add Rows rewrites every remaining digit as fresh rows below. It costs your chain but keeps the page alive."), [["➕", "demo-cell"]]],
+    [N("Exchange the digits"), N("Exchange shuffles the digits still on the page, keeping the same numbers. It costs your chain, and each round allows only a few."), [["🔀", "demo-cell"]]],
+    [N("Stones and arrivals"), N("A striped stone blocks every path and never clears. On some pages, new digits slide in after each pair until the rain stops."), [["5", "demo-match"], ["▨", "demo-block"], ["5", "demo-match"]]],
     [N("Scoring"), N("Pairs score 10. Consecutive clears without a mistake build a chain bonus. Clearing whole rows and the whole board pay extra; beat par time for a bonus."), []],
   ];
-  cards.forEach(([t, p, cells], i) => ui.column(`rule-${i}`, () => {
-    para(T(t), inner, "rule-h3");
-    para(T(p), inner, "text");
-    if (cells.length) demo(`rule-${i}-demo`, cells);
-  }, { style: "rule-card", width: w, spacing: 6 }));
+  cards.forEach(([t, p, cells], i) => {
+    if (cornerPaths && t === "Add rows when stuck") return;
+    ui.column(`rule-${i}`, () => {
+      para(T(t), inner, "rule-h3");
+      para(T(p), inner, "text");
+      if (cells.length) demo(`rule-${i}-demo`, cells);
+    }, { style: "rule-card", width: w, spacing: 6 });
+  });
   // The effective keys (the runtime's rebinds included).
   const k = keysFor;
   const rows: [string, string][] = [
     [[k("left"), k("right"), k("up"), k("down")].filter(Boolean).join(" "), N("Move among cells")],
     [k("choose"), N("Select / connect")], [k("cancel"), N("Cancel selection · Pause")],
-    [k("hint"), N("Hint")], [k("undo"), N("Undo")], [k("addrows"), N("Add rows")], [k("camera"), N("Reset camera")],
+    [k("hint"), N("Hint")], [k("undo"), N("Undo")], [cornerPaths ? "" : k("addrows"), N("Add rows")], [k("exchange"), N("Exchange")], [k("camera"), N("Reset camera")],
     [T("Gamepad"), N("D-pad moves focus · A connects · B cancels · Start pauses · Y hints")],
   ];
   ui.column("controls-card", () => {
@@ -908,7 +936,7 @@ function profileScreen(w: number, L: Layout): void {
 
 export function drawScreens(): void {
   if (app.screen !== "help") { drawScreensImmediate(); return; }
-  const actions = ["left","right","up","down","choose","cancel","hint","undo","addrows","camera"];
+  const actions = ["left","right","up","down","choose","cancel","hint","undo","addrows","exchange","camera"];
   const version = JSON.stringify([(app as any).settings ?? (app as any).options ?? {}, (platform as any).options ?? {}, actions.map((action) => bindings(action))]);
   ui.retain!("help-screen", version, drawScreensImmediate);
 }

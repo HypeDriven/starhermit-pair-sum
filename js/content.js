@@ -3,7 +3,7 @@
 
 import {
   createStream, hashSeed, createGame, listLegalPairs, applyCommand,
-  remainingCount, RULES_VERSION, DEFAULT_COLS,
+  remainingCount, RULES_VERSION, WALL, DEFAULT_COLS,
 } from './rules.js';
 
 export const CONTENT_VERSION = 1;
@@ -248,6 +248,8 @@ export function makeDef(partial) {
     par: partial.par || {},
     mult: partial.mult ?? 1,
     mechanics: partial.mechanics || [],
+    exchanges: partial.exchanges ?? (partial.tutorial ? 0 : 2),
+    arrivals: partial.arrivals || [],
     tutorial: partial.tutorial || null,
     theme: partial.theme || 'notebook',
     mode: partial.mode || 'practice',
@@ -414,6 +416,28 @@ function buildJourney() {
 
 export const JOURNEY = buildJourney();
 
+// Stage mode: the same page (id, seed, board) with its clock removed. The
+// time limit and the par clock (so no time bonus) go; everything else, and
+// the page's identity for journey progress, stays. Moves limits are kept.
+export function hasClock(def) {
+  return def?.limits?.timeMs != null;
+}
+
+export function withoutClock(def) {
+  if (!hasClock(def)) return def;
+  const limits = { ...def.limits };
+  delete limits.timeMs;
+  const par = { ...def.par };
+  delete par.timeMs;
+  return {
+    ...def,
+    limits, par,
+    mechanics: def.mechanics.filter((m) => m !== 'time-limit').concat('clock-off'),
+    assists: { ...def.assists, clockOff: true },
+    ranked: false,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Daily — one shared seed per UTC day, immutable after publication
 // ---------------------------------------------------------------------------
@@ -526,6 +550,45 @@ export const CHALLENGES = [
         mechanics: ['restricted-tools'], ranked: true,
         par: {}, goals: { type: 'clear', note: this.note },
         assists: { hints: false, undo: false },
+      });
+    },
+  },
+  {
+    id: 'corner-connections', name: 'Corner Connections', ranked: false,
+    note: 'Turn at most twice. The empty margin counts.',
+    build() {
+      return makeDef({
+        id: this.id, seed: 'corner-connections-v1', title: this.name, mode: 'challenge', theme: 'mint',
+        cols: 4, cells: [0, 5, 3, 5, 0, 2, 7, 8, 0, 4, 0, 6],
+        solution: [[1, 3], [2, 6], [5, 7], [9, 11]],
+        limits: { moves: 4 }, mechanics: ['corner-paths', 'no-add-rows'],
+        goals: { type: 'clear', note: this.note },
+      });
+    },
+  },
+  {
+    id: 'stone-garden', name: 'Stone Garden', ranked: false,
+    note: 'Stones block every path and never clear. Plan around them.',
+    build() {
+      const W = WALL;
+      return makeDef({
+        id: this.id, seed: 'stone-garden-v1', title: this.name, mode: 'challenge', theme: 'slate',
+        cols: 6, cells: [7, 7, W, 2, 4, 3, 3, W, 6, 6, W, 1, 5, 9, 5, W, 5, 1, 4, 9, 8, 2, 5, 8],
+        mult: 1.5, mechanics: ['blocked-cells', 'row-paths', 'col-paths', 'seq-paths', 'add-rows'],
+        goals: { type: 'clear', note: this.note },
+      });
+    },
+  },
+  {
+    id: 'digit-rain', name: 'Digit Rain', ranked: false,
+    note: 'Two new digits slide in after every pair. Clear the page and the rain.',
+    build() {
+      return makeDef({
+        id: this.id, seed: 'digit-rain-v1', title: this.name, mode: 'challenge', theme: 'dusk',
+        cols: 5, cells: [1, 9, 4, 6, 5, 5, 3, 7, 2, 8],
+        arrivals: [2, 2, 6, 4, 3, 7, 1, 1, 5, 5], exchanges: 3,
+        mult: 1.5, mechanics: ['arrivals', 'no-add-rows', 'row-paths', 'col-paths', 'seq-paths'],
+        goals: { type: 'clear', note: this.note },
       });
     },
   },

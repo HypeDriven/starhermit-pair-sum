@@ -23,7 +23,7 @@ import {
 // that order. Adaptive resolution, the pixel-ratio cap and the frame-rate
 // readout are the runtime's. Rendering never touches the rules state.
 import {
-  ACESFilmicToneMapping, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, DirectionalLight, DoubleSide, ExtrudeGeometry, Group, HemisphereLight, InstancedMesh, Line, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, PMREMGenerator, Points, PointsMaterial, Raycaster, RepeatWrapping, RingGeometry, RoomEnvironment, SRGBColorSpace, Shape, Vector3, pointerToNdc, renderer, scene, type Texture,
+  ACESFilmicToneMapping, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, DirectionalLight, DoubleSide, ExtrudeGeometry, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OrthographicCamera, PlaneGeometry, PMREMGenerator, Points, PointsMaterial, Raycaster, RepeatWrapping, RingGeometry, RoomEnvironment, SRGBColorSpace, Shape, Vector3, pointerToNdc, renderer, scene, type Texture,
 } from "starhermit:scene";
 import { GPUParticleEmitter } from "starhermit:particles";
 import { files } from "starhermit:engine";
@@ -85,7 +85,7 @@ files.fetch(FONT_PATH).then(() => {
   return face.load();
 }).then(() => {
   digitFont = "'Pair Serif', serif";
-  if (look) { rebuildDigitTextures(); for (const v of tokens.values()) v.mat.map = digitTextures[v.digit] ?? null; }
+  if (look) { rebuildDigitTextures(); for (const v of tokens.values()) v.mat.map = digitTextures[texIndex(v.digit)] ?? null; }
 }, (e: unknown) => console.warn(`font: ${e instanceof Error ? e.message : String(e)}`));
 type Ctx = OffscreenCanvasRenderingContext2D;
 function roundRect(g: Ctx, x: number, y: number, w: number, h: number, r: number): void {
@@ -111,6 +111,19 @@ function makeDigitTexture(digit: number, size: number): Texture {
   g.fillStyle = theme.tokenEdge;
   g.fillRect(0, 0, S, S);
   const pad = 12;
+  if (digit < 0) {
+    g.fillStyle = theme.ink;
+    roundRect(g, pad, pad, S - pad * 2, S - pad * 2, 30);
+    g.fill();
+    g.strokeStyle = theme.token;
+    g.globalAlpha = 0.4;
+    g.lineWidth = 10;
+    for (let o = -S; o < S * 2; o += 44) { g.beginPath(); g.moveTo(o, S); g.lineTo(o + S, 0); g.stroke(); }
+    g.globalAlpha = 1;
+    const st = canvasTexture(cv);
+    st.anisotropy = 4;
+    return st;
+  }
   g.fillStyle = theme.token;
   roundRect(g, pad, pad, S - pad * 2, S - pad * 2, 30);
   g.fill();
@@ -368,21 +381,32 @@ ring.rotation.x = -Math.PI / 2;
 ring.visible = false;
 scene.add(ring);
 const pathGeo = new BufferGeometry();
-pathGeo.setAttribute("position", new BufferAttribute(new Float32Array(6), 3));
-const pathLine = new Line(pathGeo, new LineBasicMaterial({ color: new Color(theme.legal), transparent: true, opacity: 0.85 }));
+const pathVertexLimit = 12 * 512;
+pathGeo.setAttribute("position", new BufferAttribute(new Float32Array(pathVertexLimit * 3), 3));
+const pathMaterial = new MeshBasicMaterial({ color: new Color(theme.legal), transparent: true, opacity: 0.88, side: DoubleSide });
+const pathDotMaterial = new MeshBasicMaterial({ color: new Color(theme.legal), transparent: true, opacity: 0.72, side: DoubleSide });
+const pathLine = new Mesh(pathGeo, pathMaterial);
+pathLine.frustumCulled = false;
 pathLine.visible = false;
 scene.add(pathLine);
-const pathDots = new InstancedMesh(new CircleGeometry(0.09, 16),
-  new MeshBasicMaterial({ color: new Color(theme.legal), transparent: true, opacity: 0.6, side: DoubleSide }), 128);
+const pathDots = new InstancedMesh(new CircleGeometry(0.09, 16), pathDotMaterial, 128);
+pathDots.frustumCulled = false;
 pathDots.count = 0;
 scene.add(pathDots);
+let hoverRoute: Check | null = null;
+let hintRoute: Check | null = null;
+
+function applyPathColors(): void {
+  const color = hintRoute ? selectColor() : legalColor();
+  pathMaterial.color.set(color).multiplyScalar(UNLIT);
+  pathDotMaterial.color.copy(pathMaterial.color);
+}
 
 /** applyMarkerColors: unlit markers in display terms (÷ exposure); pushed above 1 with bloom so only they glow. */
 function applyMarkerColors(): void {
   const bloom = !!look?.bloom;
   (ring.material as MeshBasicMaterial).color.set(selectColor()).multiplyScalar(UNLIT * (bloom ? 1.6 : 1));
-  (pathLine.material as LineBasicMaterial).color.set(legalColor()).multiplyScalar(UNLIT);
-  (pathDots.material as MeshBasicMaterial).color.set(legalColor()).multiplyScalar(UNLIT);
+  applyPathColors();
   if (sparkMat) sparkMat.color.set(theme.accent).multiplyScalar(bloom ? 3 : UNLIT);
 }
 
@@ -459,16 +483,19 @@ interface View {
 const tokens = new Map<number, View>();
 let tokenGeo: BufferGeometry | null = null;
 let digitTextures: (Texture | null)[] = [null];
+/** A stone (blocked cell, value -1) uses the last texture slot. */
+const texIndex = (digit: number): number => (digit < 0 ? 10 : digit);
 let builtKey = "";
 
 function rebuildDigitTextures(): void {
   for (const t of digitTextures) t?.dispose();
   digitTextures = [null];
   for (let d = 1; d <= 9; d++) digitTextures.push(makeDigitTexture(d, look!.budget.digit));
+  digitTextures.push(makeDigitTexture(-1, look!.budget.digit)); // index 10: a stone
 }
 /** makeTokenMaterial: Lambert on Low, Standard on Balanced, clear-coated Physical on High/Ultra (Detailed). */
 function makeTokenMaterial(digit: number): MeshStandardMaterial | MeshLambertMaterial {
-  const map = digitTextures[digit] ?? digitTextures[1]!;
+  const map = digitTextures[texIndex(digit)] ?? digitTextures[1]!;
   const emissive = new Color(selectColor());
   const tier = look!.budget.material;
   if (tier === "lambert") return new MeshLambertMaterial({ map, emissive, emissiveIntensity: 0 });
@@ -479,8 +506,11 @@ function makeTokenMaterial(digit: number): MeshStandardMaterial | MeshLambertMat
 }
 export function cellToWorld(index: number): Vector3 {
   const cols = state?.cols || 9;
+  return gridToWorld(Math.floor(index / cols), index % cols);
+}
+function gridToWorld(r: number, c: number): Vector3 {
+  const cols = state?.cols || 9;
   const rows = Math.max(1, Math.ceil((state?.cells.length || cols) / cols));
-  const r = Math.floor(index / cols), c = index % cols;
   const w = cols * FRAMING.cellSize, h = rows * FRAMING.cellSize;
   return new Vector3(c * FRAMING.cellSize - w / 2 + FRAMING.cellSize / 2, 0, r * FRAMING.cellSize - h / 2 + FRAMING.cellSize / 2);
 }
@@ -520,6 +550,7 @@ export function clearBoard(): void {
   selection = null;
   legalTargets = [];
   ring.visible = false;
+  hintRoute = null;
   previewPath(null);
   if (slots) slots.count = 0;
   slotKey = "";
@@ -530,6 +561,10 @@ export function clearBoard(): void {
 export function syncState(next: State, sel: number | null, targets: number[], force = false): void {
   const prevCells = state?.cells;
   state = next;
+  if (force || prevCells !== next.cells) {
+    hintRoute = null;
+    previewPath(null);
+  }
   selection = sel;
   legalTargets = targets;
   frameKey = "";
@@ -549,7 +584,7 @@ export function syncState(next: State, sel: number | null, targets: number[], fo
     } else {
       // A refilled slot (undo) revives a token still playing its pop-out, so the cell stays tappable at once.
       if (view.dying) { view.dying = false; view.targetScale = 1; }
-      if (view.digit !== digit) { view.digit = digit; view.mat.map = digitTextures[digit] ?? null; }
+      if (view.digit !== digit) { view.digit = digit; view.mat.map = digitTextures[texIndex(digit)] ?? null; }
     }
     view.target = cellToWorld(i);
     view.target.y = 0;
@@ -579,34 +614,68 @@ function updateHighlights(): void {
     else view.emissiveTarget = 0;
   }
 }
-/** setHint: the hinted pair pulses for 1.2 s. */
-export function setHint(a: number | null, b: number | null): void {
-  if (a == null || b == null) return;
-  for (const idx of [a, b]) {
+/** Pulse the hinted digits and show their legal route. */
+export function setHint(check: Check | null): void {
+  hintRoute = check?.ok ? check : null;
+  if (hintRoute?.a != null && hintRoute.b != null) for (const idx of [hintRoute.a, hintRoute.b]) {
     const v = tokens.get(idx);
     if (v) { v.pulse = 1.2; v.mat.emissive.set(selectColor()); }
   }
+  drawPath(hintRoute ?? hoverRoute);
 }
 /** previewPath: a would-be connection from the selection (hover / cursor), or null to clear. */
 export function previewPath(check: Check | null): void {
-  if (!check || !check.ok || selection == null || check.a == null || check.b == null) {
+  hoverRoute = check?.ok ? check : null;
+  if (!hintRoute) drawPath(hoverRoute);
+}
+function drawPath(check: Check | null): void {
+  if (check?.a == null || check.b == null) {
     pathLine.visible = false;
     pathDots.count = 0;
     return;
   }
-  const a = cellToWorld(selection), b = cellToWorld(selection === check.a ? check.b : check.a);
+  applyPathColors();
   const arr = pathGeo.getAttribute("position")!;
-  arr.setXYZ(0, a.x, 0.12, a.z);
-  arr.setXYZ(1, b.x, 0.12, b.z);
+  let vertex = 0;
+  const segment = (a: Vector3, b: Vector3): void => {
+    if (vertex + 6 > pathVertexLimit) return;
+    const half = FRAMING.cellSize * 0.022;
+    const x = Math.sign(b.z - a.z) * half;
+    const z = Math.sign(a.x - b.x) * half;
+    const y = 0.128;
+    arr.setXYZ(vertex++, a.x + x, y, a.z + z);
+    arr.setXYZ(vertex++, a.x - x, y, a.z - z);
+    arr.setXYZ(vertex++, b.x + x, y, b.z + z);
+    arr.setXYZ(vertex++, a.x - x, y, a.z - z);
+    arr.setXYZ(vertex++, b.x - x, y, b.z - z);
+    arr.setXYZ(vertex++, b.x + x, y, b.z + z);
+  };
+  const cells = check.path ?? [];
+  const dots = check.turns?.map(([r, c]) => gridToWorld(r, c)) ?? cells.map(cellToWorld);
+  if (check.via === "seq") {
+    const lo = Math.min(check.a, check.b), hi = Math.max(check.a, check.b);
+    const cols = state?.cols || 9;
+    for (let i = lo; i < hi && vertex < pathVertexLimit; i++) {
+      const a = cellToWorld(i), b = cellToWorld(i + 1);
+      if ((i + 1) % cols === 0) {
+        const half = FRAMING.cellSize / 2;
+        segment(a, new Vector3(a.x + half, a.y, a.z));
+        segment(new Vector3(b.x - half, b.y, b.z), b);
+      } else segment(a, b);
+    }
+  } else {
+    const points = [cellToWorld(check.a), ...(check.turns ? dots : []), cellToWorld(check.b)];
+    for (let i = 1; i < points.length; i++) segment(points[i - 1]!, points[i]!);
+  }
   arr.needsUpdate = true;
-  pathLine.visible = true;
+  pathGeo.setDrawRange(0, vertex);
+  pathLine.visible = vertex > 0;
   const m = new Matrix4();
   let n = 0;
-  for (const idx of check.path ?? []) {
+  for (const p of dots) {
     if (n >= 128) break;
-    const p = cellToWorld(idx);
     m.makeRotationX(-Math.PI / 2);
-    m.setPosition(p.x, 0.02, p.z);
+    m.setPosition(p.x, 0.13, p.z);
     pathDots.setMatrixAt(n++, m);
   }
   pathDots.count = n;
@@ -825,7 +894,7 @@ export function setTheme(id: string): void {
   theme = t;
   if (!look) return;
   rebuildDigitTextures();
-  for (const view of tokens.values()) { view.mat.map = digitTextures[view.digit] ?? null; }
+  for (const view of tokens.values()) { view.mat.map = digitTextures[texIndex(view.digit)] ?? null; }
   buildEnvironment();
   if (sparkMat) sparkMat.color.set(theme.accent);
   applyMarkerColors();

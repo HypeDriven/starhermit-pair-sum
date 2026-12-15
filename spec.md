@@ -1,6 +1,6 @@
 # Pair Sum — Product and Game Specification
 
-**Document status:** running specification of the shipped game (StarHermit engine 1.55.0 script game).
+**Document status:** running specification of the shipped game (StarHermit engine 1.62.0 script game).
 **Game index:** 17  
 **Genre:** Number logic puzzle  
 **Players:** 1 player; optional asynchronous score comparison  
@@ -28,6 +28,12 @@ The experience must be original. Do not copy names, layouts, characters, iconogr
 Connect equal numbers or pairs matching the target sum when their path is unobstructed.
 
 The rules engine must represent legal actions independently from rendering. It must expose legal-action queries, deterministic resolution, serializable state, a monotonically increasing turn/tick number, and a terminal-state reason. Tutorials and hints call the same legal-action API used by play rather than duplicating rules.
+
+**Exchange.** Rounds outside the lessons and the Score chase allow two exchanges (three in Digit Rain). An exchange (tray 🔀, `X`, left shoulder) shuffles the digits still on the page among their occupied cells, deterministically from the seed and the command tick, preferring a layout that has a legal pair. It keeps the same multiset, resets the chain, and can be undone where undo is allowed. Stones and empty cells stay put.
+
+**Stones.** A blocked cell (value -1, drawn as a striped stone) stops every path, never matches, never clears, is not counted as a digit and is not copied by Add Rows; a row that holds only stones and empty cells collapses. Stone Garden is the challenge page that uses them.
+
+**Arrivals.** A page may carry a pool of digits (`arrivals`). After each cleared pair two digits from the pool slide into the last row's gaps, or into a new row. The round is won when the board and the pool are both empty. The HUD shows the digits still to arrive. Digit Rain is the challenge page that uses them (no Add Rows).
 
 ### Core loop
 
@@ -86,7 +92,7 @@ The board is fitted (orthographic frustum offset) into the stage area those leav
 - **Choose a mode:** six cards — Learn, Journey, Daily, Practice, Challenge (accented), Score chase.
 - **Journey:** five notebooks of eight pages (four per row on phones); mastery pages show ★; done pages are filled with stars; locked ones are disabled.
 - **Setup:** title, board / rules / expected duration / players / assists / limits / result (ranked or not) / seed, a note, **Start** and **← Back**; Practice adds the difficulty row (Calm, Steady, Brisk, Steep); Learn lists the six lessons; Challenge lists its four cards (each starts at once).
-- **Play:** countdown 3, 2, 1, Go! (0.6 s each; lessons skip it), the HUD, lesson banner with **Skip lesson**, tray (💡 Hint, ↩️ Undo, ➕ Add rows, ⏸️ Pause; mirrored by the left-handed tray), toasts bottom-right (achievements, notices) and the sound-caption line.
+- **Play:** countdown 3, 2, 1, Go! (0.6 s each; lessons skip it), the HUD, lesson banner with **Skip lesson**, tray (💡 Hint, ↩️ Undo, ➕ Add rows, 🔀 Exchange, ⏸️ Pause; mirrored by the left-handed tray), toasts bottom-right (achievements, notices) and the sound-caption line.
 - **Pause card:** summary, **Resume**, Settings, Help, Restart round, Leave round; Escape / Back resumes. Help, Settings or the profile from the top bar pause the round first; their Back returns to the card.
 - **Results:** headline (Page cleared! / Out of time / Out of moves / Round ended), the score breakdown (pairs, chain bonus, row clears, board clear, time bonus, total), elapsed · invalid actions · redeals · seed, a personal-best note, unlocked achievements, the leaderboard line (signed-in ranked rounds), **Retry**, **Next page / Next lesson / Scores / New page**, **Title**.
 - **Help:** five rule cards with demo cells and the Controls card from the effective bindings.
@@ -202,7 +208,7 @@ No module mutates rules state except through a validated command; the board rend
 ## 6. StarHermit integration
 
 ### Packaging and launch
-- `starhermit.txt`: name, description, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, `control.*` for left, right, up, down, choose, cancel, hint, undo, addrows and camera with `engine.gamepad.*` defaults. (The old `addRows` action is now `addrows`: a rebinding made in the browser build is not carried over.)
+- `starhermit.txt`: name, description, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.62.0`, `engine.minor=62`, `engine.capabilities=platform,storage,clipboard`, `control.*` for left, right, up, down, choose, cancel, hint, undo, addrows and camera with `engine.gamepad.*` defaults. (The old `addRows` action is now `addrows`: a rebinding made in the browser build is not carried over.)
 - `npm run package` writes the loader and the file index; `.starhermitignore` leaves tests/, tools/ and the docs out of the package.
 
 ### Identity, preferences, and progress
@@ -280,20 +286,20 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
 Browser rendering uses the engine's asynchronous pipeline creation so newly encountered materials do not stall the page. Native play retains the engine's synchronous pipeline behavior.
 
-**Frame rate (host API 1.55 `setTargetFps`).** The game caps itself at 30 frames a second on the title (its page covers the window and the board does not draw there) and, under a finger (`primaryPointer() === "coarse"`), on the phone graphics levels (`levelIndex` ≤ 3), where even 33 ms frames replace uneven ones; elsewhere there is no game cap. The round clock stays 60 fixed steps a second whatever the frame rate. The engine sets the cap aside while its menus are open, and the player's Frame rate limit still applies.
+**Frame rate (host API 1.57 `setTargetFps`).** The game caps itself at 30 frames a second on the title (its page covers the window and the board does not draw there) and, under a finger (`primaryPointer() === "coarse"`), on the phone graphics levels (`levelIndex` ≤ 3), where even 33 ms frames replace uneven ones; elsewhere there is no game cap. The round clock stays 60 fixed steps a second whatever the frame rate. The engine sets the cap aside while its menus are open, and the player's Frame rate limit still applies.
 
-**Still scenery (host API 1.55).** The paper page and the instanced slot marks are `movable = false` (the slot instances change only with the layout, and static instances stay static since host API 1.45), so the renderer caches them in shadow maps from the first frame and the scene's sync skips their transforms. Tokens, their shadow blobs, the selection ring, the path preview, sparks and motes stay movable.
+**Still scenery (host API 1.57).** The paper page and the instanced slot marks are `movable = false` (the slot instances change only with the layout, and static instances stay static since host API 1.45), so the renderer caches them in shadow maps from the first frame and the scene's sync skips their transforms. Tokens, their shadow blobs, the selection ring, the path preview, sparks and motes stay movable.
 
 Higher graphics tiers use native per-object motion blur for moving pieces and effects. Camera motion stays sharp, lower tiers omit the effect, and the runtime's Motion blur and Reduce motion preferences remain authoritative.
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.62.0 (host API minor 62), slow devices get the engine's resolution and quality budget at the lowest graphics levels.

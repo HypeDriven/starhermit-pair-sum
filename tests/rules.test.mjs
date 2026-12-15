@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {
   createGame, applyCommand, checkPair, listLegalPairs, getHint, canAddRows,
   serialize, deserialize, hashState, compareResults, createStream,
-  SCORE, remainingCount, pathBetween,
+  SCORE, remainingCount, pathBetween, canExchange, WALL,
 } from '../js/rules.js';
 
 function defWith(cells, cols = 3, extra = {}) {
@@ -42,6 +42,34 @@ test('sequence fold across rows is legal', () => {
   const c = checkPair(s, 2, 3); // 7 and 3 across the fold
   assert.equal(c.ok, true);
   assert.equal(c.via, 'seq');
+});
+
+test('corner pages can turn once and use a two-corner route through the margin', () => {
+  const corner = { mechanics: ['corner-paths'] };
+  const simple = createGame(defWith([4, 0, 9, 0, 6, 9], 3, corner));
+  assert.deepEqual(checkPair(simple, 0, 4).turns, [[0, 1]]);
+  const board = [0, 5, 3, 5, 0, 2, 7, 8, 0, 4, 0, 6];
+  assert.equal(checkPair(createGame(defWith(board, 4)), 1, 3).reason, 'blocked');
+  const state = createGame(defWith(board, 4, corner));
+  const route = checkPair(state, 1, 3);
+  assert.equal(route.via, 'corner');
+  assert.deepEqual(route.turns, [[-1, 1], [-1, 3]]);
+  assert.deepEqual(checkPair(state, 3, 1).turns, [[-1, 3], [-1, 1]]);
+  assert.deepEqual(getHint(state), { a: 1, b: 3, via: 'corner' });
+  const cleared = applyCommand(state, cmd(state, { type: 'pair', a: 1, b: 3 }));
+  assert.equal(cleared.events[0].via, 'corner');
+  assert.equal(remainingCount(cleared.state), 6);
+});
+
+test('corner pages refuse a route that requires three turns', () => {
+  const board = Array(25).fill(9);
+  board[6] = 4;
+  board[18] = 6;
+  for (const i of [7, 12, 13]) board[i] = 0;
+  const state = createGame(defWith(board, 5, { mechanics: ['corner-paths', 'no-add-rows'] }));
+  assert.equal(checkPair(state, 6, 18).reason, 'blocked');
+  assert.equal(canAddRows(state), false);
+  assert.ok(applyCommand(state, cmd(state, { type: 'addRows' })).error);
 });
 
 test('non-matching digits rejected with no-match', () => {
@@ -242,4 +270,41 @@ test('pathBetween reports intermediate cells for visualization', () => {
   assert.equal(p.ok, true);
   assert.equal(p.via, 'row');
   assert.deepEqual(p.path, [1, 2]);
+});
+
+test('a stone blocks every path, never matches and never counts as a digit', () => {
+  const s = createGame(defWith([4, WALL, 4, 6, 6, 0], 3));
+  assert.equal(checkPair(s, 0, 2).reason, 'blocked');
+  assert.equal(checkPair(s, 0, 1).reason, 'wall');
+  assert.equal(remainingCount(s), 4);
+  assert.equal(listLegalPairs(s).some((p) => p.a === 1 || p.b === 1 || (p.a === 0 && p.b === 2)), false);
+  assert.equal(listLegalPairs(s).some((p) => p.a === 3 && p.b === 4), true);
+  const r = applyCommand(s, cmd(s, { type: 'pair', a: 3, b: 4 }));
+  assert.equal(r.state.cells[1], WALL);
+  const rows = applyCommand(r.state, cmd(r.state, { type: 'addRows' }));
+  assert.equal(rows.state.cells.filter((c) => c === WALL).length, 1, 'Add Rows does not copy stones');
+});
+
+test('exchange keeps the digit multiset, costs a use and the chain, and replays', () => {
+  const s = createGame(defWith([1, 2, 3, 4, 5, 6, 7, 8, 9], 3, { exchanges: 1 }));
+  assert.equal(canExchange(s), true);
+  const r = applyCommand(s, cmd(s, { type: 'exchange' }));
+  assert.equal(r.state.exchanges, 0);
+  assert.deepEqual(r.state.cells.slice().sort(), s.cells.slice().sort());
+  assert.equal(listLegalPairs(r.state).length > 0, true);
+  assert.equal(applyCommand(r.state, cmd(r.state, { type: 'exchange' })).error, 'nothing-to-exchange');
+  const again = applyCommand(s, cmd(s, { type: 'exchange' }));
+  assert.deepEqual(again.state.cells, r.state.cells);
+  assert.equal(createGame(defWith([1, 2], 2)).exchanges, 0);
+});
+
+test('arrivals slide in two digits after each clear and the round needs the pool empty', () => {
+  const s = createGame(defWith([4, 6, 0], 3, { arrivals: [2, 2] }));
+  const r = applyCommand(s, cmd(s, { type: 'pair', a: 0, b: 1 }));
+  assert.equal(r.state.status, 'active');
+  assert.deepEqual(r.state.arrivals, []);
+  assert.equal(remainingCount(r.state), 2);
+  assert.equal(r.events.find((e) => e.type === 'arrive').cells.length, 2);
+  const done = applyCommand(r.state, cmd(r.state, { type: 'pair', a: r.state.cells.findIndex((c) => c > 0), b: r.state.cells.length - 1 - [...r.state.cells].reverse().findIndex((c) => c > 0) }));
+  assert.equal(done.state.status, 'won');
 });

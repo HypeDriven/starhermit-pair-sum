@@ -1,0 +1,38 @@
+# viewport 390x844@3
+until 600 Daily challenge
+frames 12
+touch =Play
+until 120 Choose a mode
+frames 10
+touch =Challenge
+until 120 Corner Connections
+frames 10
+expect Turn at most twice.
+touch =Corner Connections
+until 300 8 digits left
+frames 175
+save corner-before
+touch =Hint
+frames 20
+save corner-hint
+touch =Row 1, column 2, digit 5
+frames 8
+touch =Row 1, column 4, digit 5
+until 120 6 digits left
+frames 24
+save corner-first-pair
+touch =Row 1, column 3, digit 3
+frames 8
+touch =Row 2, column 3, digit 7
+until 120 4 digits left
+frames 24
+touch =Row 1, column 2, digit 2
+frames 8
+touch =Row 1, column 4, digit 8
+until 120 2 digits left
+frames 24
+touch =Row 1, column 2, digit 4
+frames 8
+touch =Row 1, column 4, digit 6
+until 250 Page cleared!
+save corner-complete

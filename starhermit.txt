@@ -12,8 +12,8 @@ cover=cover.jpg
 launch=index.html
 engine.api=1
 engine.entry=native/main.ts
-engine.version=1.55.0
-engine.minor=55
+engine.version=1.62.0
+engine.minor=62
 engine.pipelines=async
 engine.capabilities=platform,storage,clipboard
 engine.ray_tracing=auto
@@ -33,6 +33,7 @@ engine.group.hint=Round
 control.hint=KeyH | Hint
 control.undo=KeyU | Undo
 control.addrows=KeyA | Add rows
+control.exchange=KeyX | Exchange digits
 control.camera=KeyR | Reset camera
 
 # Gamepad defaults: the D-pad or left stick moves among the tokens, South
@@ -48,6 +49,7 @@ engine.gamepad.cancel=East+Start
 engine.gamepad.hint=North
 engine.gamepad.undo=West
 engine.gamepad.addrows=RightShoulder
+engine.gamepad.exchange=LeftShoulder
 engine.gamepad.camera=RightStickPress
 
 # Game language (saved per player); Automatic follows the account/device.
