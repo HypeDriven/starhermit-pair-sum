@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:05.229243+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T15:48:18.717069+00:00",
+    "coverArtUpdatedAt": "2026-12-18T18:05:59.241945+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T15:48:18.684635+00:00",
+      "deployedAt": "2026-12-18T18:05:59.228888+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Connect unobstructed pairs of equal numbers or numbers that add up to the target sum to clear the board.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T15:48:18.841Z",
-  "sourceCommit": "d04f250060f9be87a4c6b4e551b8f1981ea79d87",
-  "bytesReceived": 2077464,
-  "archiveSha256": "0e47f1504db809088f2d4d9ba409bf8dc5daec57223a76de585387c06f376e5b",
+  "publishedAt": "2026-12-18T18:05:59.362Z",
+  "sourceCommit": "615d0f97203c4e8c7347efc22dd5ca41a5d04524",
+  "bytesReceived": 2077441,
+  "archiveSha256": "7c3ede7766935a51207129b6b47ceefb1bc5901d5142be409c19b902f24cbb7e",
   "indexSha256": "63b96aa42833f09bff24eb9b4d2babaf844eb16bfc8dca97da4d56f3df19b585",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2077464,
+    "bytesReceived": 2077441,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
